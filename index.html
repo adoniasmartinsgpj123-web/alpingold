@@ -138,7 +138,7 @@ textarea{min-height:80px;resize:vertical}
   <button class="btn pri" id="lockGo" style="width:220px">Desbloquear</button>
   <div class="note" id="lockMsg"></div>
 </div>
-<input type="file" id="fileIn" class="hidden" accept=".kml,.kmz,.gpx,.geojson,.json,.zip,application/zip,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml,application/json" multiple>
+<input type="file" id="fileIn" class="hidden" multiple>
 
 <script src="leaflet.js"></script>
 <script src="jszip.min.js"></script>
@@ -444,25 +444,56 @@ function gotoSheet(){
 /* ---------- importação KML / KMZ / GPX / GeoJSON / backup ---------- */
 $('#fileIn').onchange=async e=>{const fs=[...e.target.files];e.target.value='';closeSheet();for(const f of fs)await importFile(f)};
 const strip=h=>{if(!h)return '';try{return new DOMParser().parseFromString(String(h),'text/html').body.textContent.trim()}catch(e){return String(h)}};
+/* leitura robusta de KML: codificação, prefixos não declarados, & soltos */
+function decodeXML(buf){const head=new TextDecoder('latin1').decode(buf.slice(0,300));const m=head.match(/encoding=["']([\w.:-]+)["']/i);let enc=m?m[1].toLowerCase():'utf-8';
+  if(buf[0]===0xFF&&buf[1]===0xFE)enc='utf-16le';else if(buf[0]===0xFE&&buf[1]===0xFF)enc='utf-16be';
+  let t;try{t=new TextDecoder(enc,{fatal:enc==='utf-8'}).decode(buf)}catch(e){t=new TextDecoder('windows-1252').decode(buf)}return t.replace(/^﻿/,'')}
+function xml(t){
+  const P=new DOMParser(),bad=d=>d.getElementsByTagName('parsererror').length>0;
+  let d=P.parseFromString(t,'text/xml');if(!bad(d))return d;
+  let u=t.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&(?!(?:[a-zA-Z][\w.-]*|#\d+|#x[0-9a-fA-F]+);)/g,'&amp;');
+  const NS={gx:'http://www.google.com/kml/ext/2.2',kml:'http://www.opengis.net/kml/2.2',atom:'http://www.w3.org/2005/Atom',xal:'urn:oasis:names:tc:ciq:xsdschema:xAL:2.0',xsi:'http://www.w3.org/2001/XMLSchema-instance',xsd:'http://www.w3.org/2001/XMLSchema'};
+  const used=new Set([...u.matchAll(/<\/?([A-Za-z_][\w-]*):[A-Za-z_]/g)].map(m=>m[1]).concat([...u.matchAll(/\s([A-Za-z_][\w-]*):[\w-]+\s*=/g)].map(m=>m[1])).filter(x=>x!=='xmlns'&&x!=='xml'));
+  u=u.replace(/<(kml|gpx)\b([^>]*)>/i,(all,tag,attrs)=>{let a=attrs;used.forEach(px=>{if(!new RegExp('xmlns:'+px+'\\s*=').test(a))a+=` xmlns:${px}="${NS[px]||'urn:alpingold:'+px}"`});return `<${tag}${a}>`});
+  d=P.parseFromString(u,'text/xml');if(!bad(d))return d;
+  const msg=(d.getElementsByTagName('parsererror')[0].textContent||'').split('\n')[0].slice(0,120);throw new Error('XML inválido ('+msg+')')}
+function kmlFeatures(doc){const gj=toGeoJSON.kml(doc);const fs=(gj.features||[]).filter(f=>f&&f.geometry);
+  if(!fs.length&&doc.getElementsByTagName('NetworkLink').length)throw new Error('o arquivo só tem um link de rede (NetworkLink), sem geometrias dentro. Abra no Google Earth e salve o conteúdo como KMZ');
+  return fs}
+async function readGeo(f){
+  const ext=(f.name.split('.').pop()||'').toLowerCase(),buf=new Uint8Array(await f.arrayBuffer());
+  const isZip=buf[0]===0x50&&buf[1]===0x4B;
+  if(isZip){const z=await JSZip.loadAsync(buf);const names=Object.keys(z.files).filter(n=>!z.files[n].dir);
+    const kmls=names.filter(n=>/\.kml$/i.test(n)&&!/^__MACOSX\//.test(n));
+    if(kmls.length){kmls.sort((a,b)=>(/(^|\/)doc\.kml$/i.test(b)?1:0)-(/(^|\/)doc\.kml$/i.test(a)?1:0));let out=[];for(const k of kmls)out=out.concat(kmlFeatures(xml(decodeXML(await z.file(k).async('uint8array')))));return {fs:out,kind:'KMZ'}}
+    if(names.some(n=>/\.shp$/i.test(n))){const r=await shp(buf.buffer);return {fs:(Array.isArray(r)?r:[r]).flatMap(fc=>fc.features||[]),kind:'Shapefile'}}
+    const gp=names.find(n=>/\.gpx$/i.test(n));if(gp)return {fs:toGeoJSON.gpx(xml(decodeXML(await z.file(gp).async('uint8array')))).features,kind:'GPX'};
+    throw new Error('o .zip não tem KML, GPX nem Shapefile')}
+  const txt=decodeXML(buf),head=txt.slice(0,2000);
+  if(/<kml[\s>]/i.test(head)||ext==='kml')return {fs:kmlFeatures(xml(txt)),kind:'KML'};
+  if(/<gpx[\s>]/i.test(head)||ext==='gpx')return {fs:(toGeoJSON.gpx(xml(txt)).features||[]),kind:'GPX'};
+  if(/^\s*[\[{]/.test(txt)){const j=JSON.parse(txt);if(j&&j.app==='alpingold')return {backup:j};
+    return {fs:j.type==='FeatureCollection'?j.features:j.type==='Feature'?[j]:[{type:'Feature',geometry:j,properties:{}}],kind:'GeoJSON'}}
+  if(ext==='shp'||ext==='dbf')throw new Error('para Shapefile, compacte .shp, .shx, .dbf e .prj num único .zip');
+  throw new Error('formato não reconhecido. Use KML, KMZ, GPX, GeoJSON ou Shapefile em .zip')}
 async function importFile(f){
   try{
-    const ext=f.name.split('.').pop().toLowerCase();let gj=null;
-    if(ext==='kmz'){const z=await JSZip.loadAsync(f);const k=Object.keys(z.files).find(n=>/\.kml$/i.test(n));if(!k)throw new Error('KMZ sem arquivo KML');gj=toGeoJSON.kml(xml(await z.file(k).async('string')))}
-    else if(ext==='kml')gj=toGeoJSON.kml(xml(await f.text()));
-    else if(ext==='gpx')gj=toGeoJSON.gpx(xml(await f.text()));
-    else if(ext==='zip'){const r=await shp(await f.arrayBuffer());gj={features:(Array.isArray(r)?r:[r]).flatMap(fc=>fc.features||[])}}
-    else{const j=JSON.parse(await f.text());if(j&&j.app==='alpingold'){await restoreBackup(j);return}gj=j.type==='FeatureCollection'?j:j.type==='Feature'?{features:[j]}:{features:[{type:'Feature',geometry:j,properties:{}}]}}
+    toast(`Lendo ${f.name}…`,8000);
+    const r=await readGeo(f);if(r.backup){await restoreBackup(r.backup);return}
     const grp=f.name.replace(/\.[^.]+$/,'');let n=0;const added=[];
-    for(const ft of gj.features||[]){if(!ft||!ft.geometry)continue;n++;const pr=ft.properties||{};
-      const it={id:uid(),type:ext==='gpx'&&/Line/.test(ft.geometry.type)?'trk':typeOf(ft.geometry),name:String(pr.name||pr.Name||pr.NOME||pr.nome||pr.Nome||pr.descricao||pr.DESCRICAO||`${grp} ${n}`),notes:strip(pr.description||pr.desc||pr.cmt||''),group:grp,proj:S.proj,color:pr.stroke&&/^#[0-9a-f]{6}$/i.test(pr.stroke)?pr.stroke:null,geom:ft.geometry,created:Date.now()};
+    for(const ft of r.fs||[]){if(!ft||!ft.geometry||!ft.geometry.type)continue;n++;const pr=ft.properties||{};
+      const it={id:uid(),type:r.kind==='GPX'&&/Line/.test(ft.geometry.type)?'trk':typeOf(ft.geometry),name:String(pr.name||pr.Name||pr.NOME||pr.nome||pr.Nome||pr.descricao||pr.DESCRICAO||`${grp} ${n}`).trim(),notes:strip(pr.description||pr.desc||pr.cmt||''),group:grp,proj:S.proj,color:pr.stroke&&/^#[0-9a-f]{6}$/i.test(pr.stroke)?pr.stroke:(pr.fill&&/^#[0-9a-f]{6}$/i.test(pr.fill)?pr.fill:null),geom:ft.geometry,created:Date.now()};
       items.set(it.id,it);added.push(it)}
-    if(!added.length){toast(`${f.name}: nenhum elemento encontrado`);return}
+    if(!added.length){toast(`${f.name}: o arquivo abriu, mas não tem pontos, linhas ou polígonos`,6000);return}
     await Promise.all(added.map(it=>DB.put(it)));added.forEach(drawItem);
     const b=L.latLngBounds([]);added.forEach(it=>{const bb=itemBounds(it);if(bb)b.extend(bb)});if(b.isValid())map.fitBounds(b,{padding:[40,40],maxZoom:17});
-    toast(`${f.name}: ${added.length} elementos importados`);
-  }catch(err){console.error(err);toast(`Não consegui abrir ${f.name}: ${err.message}`,5000)}
+    const c={wpt:0,line:0,trk:0,poly:0};added.forEach(i=>c[i.type]++);
+    const pl=(n,s,p)=>n+' '+(n===1?s:p);toast(`${f.name}: ${pl(added.length,'elemento','elementos')} (${[c.wpt&&pl(c.wpt,'ponto','pontos'),(c.line+c.trk)&&pl(c.line+c.trk,'linha','linhas'),c.poly&&pl(c.poly,'área','áreas')].filter(Boolean).join(', ')}) no projeto ${projName(S.proj)}`,5000);
+  }catch(err){console.error(err);await dialog('Não consegui importar',`<p><b>${esc(f.name)}</b></p><p class="note">${esc(err.message||String(err))}</p><p class="note">Se o problema continuar, envie o arquivo para análise.</p>`,[{t:'OK',v:null,cls:'pri'}])}
 }
-function xml(t){const d=new DOMParser().parseFromString(t,'text/xml');if(d.getElementsByTagName('parsererror').length)throw new Error('arquivo inválido');return d}
+/* arrastar e soltar arquivos (computador) */
+document.addEventListener('dragover',e=>{e.preventDefault()});
+document.addEventListener('drop',async e=>{e.preventDefault();for(const f of e.dataTransfer.files)await importFile(f)});
 
 /* ---------- exportação ---------- */
 const xe=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
@@ -602,7 +633,7 @@ function settingsSheet(){
     <label>Formato de coordenadas</label><select id="cF">${Object.entries(FMTN).map(([k,v])=>`<option value="${k}" ${k===S.fmt?'selected':''}>${v}</option>`).join('')}</select>
     <div class="row"><button class="btn ${S.wake?'pri':''}" id="cW">Manter tela ligada com GPS: ${S.wake?'sim':'não'}</button></div>
     <h3 style="margin:14px 0 4px">Sobre</h3>
-    <p class="note">Alpingold v1.1 · GPS com média de leituras, mapas offline, projetos, pontos, trilhas com perfil de elevação, medição e edição de vértices, relatório e memorial descritivo de área, importação e exportação KML/KMZ/GPX/Shapefile/GeoJSON/CSV, backup criptografado. Distâncias, azimutes e áreas calculados no elipsoide WGS84 (compatível com SIRGAS 2000).</p>
+    <p class="note">Alpingold v1.2 · GPS com média de leituras, mapas offline, projetos, pontos, trilhas com perfil de elevação, medição e edição de vértices, relatório e memorial descritivo de área, importação e exportação KML/KMZ/GPX/Shapefile/GeoJSON/CSV, backup criptografado. Distâncias, azimutes e áreas calculados no elipsoide WGS84 (compatível com SIRGAS 2000).</p>
     <p class="note">Precisão: o GPS do celular costuma dar de 3 a 10 m. Para georreferenciamento com valor legal (SIGEF/INCRA) use receptor GNSS RTK/PPK — o Alpingold serve para apoio de campo, reconhecimento e levantamentos expeditos.</p>
     <p class="note">Mapas: Esri World Imagery, OpenTopoMap e OpenStreetMap, conforme os termos de uso de cada um.</p>`);
   $('#cF').onchange=e=>{S.fmt=e.target.value;saveS();updRead()};

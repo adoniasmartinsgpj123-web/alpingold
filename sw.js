@@ -1,5 +1,5 @@
 // Alpingold service worker: app offline + cache de mapas
-const SHELL = 'ag-shell-v3';
+const SHELL = 'ag-shell-v4';
 const TILES = 'ag-tiles';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'leaflet.js', 'leaflet.css', 'jszip.min.js', 'togeojson.js', 'shp.min.js', 'shpwrite.js',
