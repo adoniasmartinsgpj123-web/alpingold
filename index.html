@@ -156,11 +156,11 @@ const store={get(k,d){try{const v=localStorage.getItem('ag-'+k);return v==null?d
 const S=Object.assign({fmt:'dec',labels:true,base:'sat',refs:false,lockOnHide:false,wake:true},store.get('set',{}));
 const saveS=()=>store.set('set',S);
 let projs=store.get('projs',[]);if(!projs.length)projs=[{id:'geral',name:'Geral'}];
-if(!S.proj||!projs.some(p=>p.id===S.proj))S.proj=projs[0].id;if(!Array.isArray(S.hid))S.hid=[];
+if(!S.proj||!projs.some(p=>p.id===S.proj))S.proj=projs[0].id;if(!Array.isArray(S.hid))S.hid=[];if(!Array.isArray(S.hidG))S.hidG=[];
 const saveP=()=>store.set('projs',projs);
 const projOf=it=>it.proj||'geral';
 const projName=id=>(projs.find(p=>p.id===id)||{name:'Geral'}).name;
-const visible=it=>!S.hid.includes(projOf(it));
+const visible=it=>!S.hid.includes(projOf(it))&&!(it.group&&S.hidG.includes(it.group));
 
 /* ---------- utilidades geográficas ---------- */
 const A_=6378137,F_=1/298.257223563,K0=0.9996,E2=F_*(2-F_),EP2=E2/(1-E2),D2R=Math.PI/180;
@@ -268,11 +268,11 @@ function makeLayer(it){
   return ly;
 }
 function drawItem(it){if(lyrs.has(it.id))dataG.removeLayer(lyrs.get(it.id));const l=makeLayer(it);lyrs.set(it.id,l);if(visible(it))dataG.addLayer(l)}
-async function saveItem(it){if(!it.proj)it.proj=S.proj;it.updated=Date.now();items.set(it.id,it);await DB.put(it);drawItem(it)}
+async function saveItem(it){if(!it.proj)it.proj=S.proj;if(S.hid.includes(it.proj)){S.hid=S.hid.filter(x=>x!==it.proj);saveS();redrawAll()}it.updated=Date.now();items.set(it.id,it);await DB.put(it);drawItem(it)}
 async function delItem(id){items.delete(id);await DB.del(id);if(lyrs.has(id)){dataG.removeLayer(lyrs.get(id));lyrs.delete(id)}}
 function redrawAll(){dataG.clearLayers();lyrs.clear();items.forEach(drawItem)}
 function itemBounds(it){const l=lyrs.get(it.id);if(!l)return null;return l.getBounds?l.getBounds():L.latLngBounds([l.getLatLng(),l.getLatLng()])}
-function focusItem(it){if(!visible(it)){S.hid=S.hid.filter(x=>x!==projOf(it));saveS();redrawAll()}const b=itemBounds(it);if(!b)return;if(it.geom.type==='Point')map.setView(b.getCenter(),Math.max(map.getZoom(),17));else map.fitBounds(b,{padding:[40,40]})}
+function focusItem(it){if(!visible(it)){S.hid=S.hid.filter(x=>x!==projOf(it));if(it.group)S.hidG=S.hidG.filter(x=>x!==it.group);saveS();redrawAll()}const b=itemBounds(it);if(!b)return;if(it.geom.type==='Point')map.setView(b.getCenter(),Math.max(map.getZoom(),17));else map.fitBounds(b,{padding:[40,40]})}
 const TYPEN={wpt:'Ponto',trk:'Trilha',line:'Linha',poly:'Área'};
 const typeOf=g=>/Point/.test(g.type)?'wpt':/Polygon/.test(g.type)?'poly':'line';
 function nextName(p){let n=1;const names=new Set([...items.values()].map(i=>i.name));while(names.has(p+String(n).padStart(3,'0')))n++;return p+String(n).padStart(3,'0')}
@@ -480,7 +480,7 @@ async function importFile(f){
   try{
     toast(`Lendo ${f.name}…`,8000);
     const r=await readGeo(f);if(r.backup){await restoreBackup(r.backup);return}
-    const grp=f.name.replace(/\.[^.]+$/,'');let n=0;const added=[];
+    const grp=f.name.replace(/\.[^.]+$/,'');let n=0;const added=[];if(S.hidG.includes(grp)){S.hidG=S.hidG.filter(x=>x!==grp);saveS()}if(S.hid.includes(S.proj)){S.hid=S.hid.filter(x=>x!==S.proj);saveS();redrawAll()}
     for(const ft of r.fs||[]){if(!ft||!ft.geometry||!ft.geometry.type)continue;n++;const pr=ft.properties||{};
       const it={id:uid(),type:r.kind==='GPX'&&/Line/.test(ft.geometry.type)?'trk':typeOf(ft.geometry),name:String(pr.name||pr.Name||pr.NOME||pr.nome||pr.Nome||pr.descricao||pr.DESCRICAO||`${grp} ${n}`).trim(),notes:strip(pr.description||pr.desc||pr.cmt||''),group:grp,proj:S.proj,color:pr.stroke&&/^#[0-9a-f]{6}$/i.test(pr.stroke)?pr.stroke:(pr.fill&&/^#[0-9a-f]{6}$/i.test(pr.fill)?pr.fill:null),geom:ft.geometry,created:Date.now()};
       items.set(it.id,it);added.push(it)}
@@ -575,11 +575,26 @@ async function offlineSheet(){
 
 /* ---------- telas do menu ---------- */
 function layersSheet(){
-  openSheet('Camadas',`<ul class="list">${Object.entries(BASES).map(([k,b])=>`<li data-k="${k}"><div class="ic" style="background:${k===S.base?GOLD:'#2c5545'}">${k===S.base?'✓':''}</div><div class="tx"><b>${esc(b.n)}</b><small>${b.bulk?'Pode ser baixado para uso offline':'Somente o que você visualizar fica guardado'}</small></div></li>`).join('')}</ul>
-    <div class="row"><button class="btn ${S.refs?'pri':''}" id="lR">Nomes e limites ${S.refs?'(ligado)':'(desligado)'}</button><button class="btn ${S.labels?'pri':''}" id="lL">Rótulos dos pontos ${S.labels?'(ligado)':'(desligado)'}</button></div>
-    <div class="row"><button class="btn" id="lO">Mapas offline…</button><button class="btn" id="lI">Importar KML/KMZ/GPX…</button></div>`);
-  $('#sb ul').onclick=e=>{const li=e.target.closest('li');if(!li)return;setBase(li.dataset.k);layersSheet()};
+  const groups={};items.forEach(i=>{if(i.group){(groups[i.group]=groups[i.group]||[]).push(i)}});const gk=Object.keys(groups).sort();
+  const shown=[...items.values()].filter(visible).length;
+  openSheet('Camadas',`<ul class="list" id="lB">${Object.entries(BASES).map(([k,b])=>`<li data-k="${k}"><div class="ic" style="background:${k===S.base?GOLD:'#2c5545'}">${k===S.base?'✓':''}</div><div class="tx"><b>${esc(b.n)}</b><small>${b.bulk?'Pode ser baixado para uso offline':'Somente o que você visualizar fica guardado'}</small></div></li>`).join('')}</ul>
+    <div class="row"><button class="btn ${S.refs?'pri':''}" id="lR">Nomes e limites ${S.refs?'(ligado)':'(desligado)'}</button><button class="btn ${S.labels?'pri':''}" id="lL">Rótulos ${S.labels?'(ligado)':'(desligado)'}</button></div>
+    <h3 style="margin:16px 0 4px">Arquivos importados</h3>
+    ${gk.length?`<ul class="list" id="lG">${gk.map(g=>{const h=S.hidG.includes(g);return `<li data-g="${esc(g)}"><div class="ic" style="background:${h?'#2c5545':GOLD}">${h?'':'✓'}</div><div class="tx"><b>${esc(g)}</b><small>${groups[g].length} ${groups[g].length===1?'elemento':'elementos'}${h?' · oculto':''}</small></div><button class="btn" data-a="vis" style="min-height:40px;padding:8px 10px">${h?'Mostrar':'Ocultar'}</button><button class="btn" data-a="fit" style="min-height:40px;padding:8px 10px" aria-label="Enquadrar">◎</button><button class="btn dan" data-a="del" style="min-height:40px;padding:8px 10px" aria-label="Excluir arquivo">✕</button></li>`}).join('')}</ul>`:'<p class="note">Nenhum arquivo importado.</p>'}
+    <h3 style="margin:16px 0 4px">Mapa</h3>
+    <p class="note">${shown} de ${items.size} itens visíveis no mapa.</p>
+    <div class="row"><button class="btn" id="lH">Ocultar tudo do mapa</button><button class="btn" id="lS">Mostrar tudo</button></div>
+    ${gk.length?'<div class="row"><button class="btn dan" id="lD">Excluir todos os importados</button></div>':''}
+    <div class="row"><button class="btn" id="lO">Mapas offline…</button><button class="btn" id="lI">Importar arquivo…</button></div>`);
+  $('#lB').onclick=e=>{const li=e.target.closest('li');if(!li)return;setBase(li.dataset.k);layersSheet()};
   $('#lR').onclick=()=>{setRefs(!S.refs);layersSheet()};$('#lL').onclick=()=>{S.labels=!S.labels;saveS();redrawAll();layersSheet()};
+  if($('#lG'))$('#lG').onclick=async e=>{const li=e.target.closest('li[data-g]');if(!li)return;const g=li.dataset.g,a=e.target.closest('button')?.dataset.a,list=groups[g]||[];
+    if(a==='vis'){S.hidG=S.hidG.includes(g)?S.hidG.filter(x=>x!==g):[...S.hidG,g];saveS();redrawAll();layersSheet()}
+    else if(a==='fit'){if(S.hidG.includes(g)){S.hidG=S.hidG.filter(x=>x!==g);saveS();redrawAll()}fitList(list)}
+    else if(a==='del'){if(!(await confirmDlg('Excluir arquivo importado',`Remover "${g}" e seus ${list.length} elementos do aparelho? O arquivo original não é afetado — você pode importar de novo.`,'Excluir')))return;for(const it of list)await delItem(it.id);S.hidG=S.hidG.filter(x=>x!==g);saveS();toast(`"${g}" removido`);layersSheet()}};
+  $('#lH').onclick=()=>{S.hid=projs.map(p=>p.id);saveS();redrawAll();toast('Mapa limpo. Nada foi apagado — use “Mostrar tudo” para voltar.',4000);layersSheet()};
+  $('#lS').onclick=()=>{S.hid=[];S.hidG=[];saveS();redrawAll();layersSheet()};
+  if($('#lD'))$('#lD').onclick=async()=>{const list=[...items.values()].filter(i=>i.group);if(!(await confirmDlg('Excluir importados',`Remover ${gk.length} arquivos importados (${list.length} elementos)? Seus pontos, trilhas e áreas criados no app continuam.`,'Excluir')))return;for(const it of list)await delItem(it.id);S.hidG=[];saveS();toast('Importados removidos');layersSheet()};
   $('#lO').onclick=offlineSheet;$('#lI').onclick=()=>$('#fileIn').click();
 }
 $('#bLayers').onclick=layersSheet;$('#brand').onclick=layersSheet;
@@ -591,6 +606,7 @@ function listSheet(){
   openSheet('Meus dados',`<input id="dQ" placeholder="Buscar por nome, observação ou arquivo" value="${esc(listQ)}">
     <div class="tabs" id="dT">${Object.entries(tabs).map(([k,v])=>`<button data-k="${k}" class="${k===listTab?'on':''}">${v}</button>`).join('')}</div>
     <div class="row"><select id="dP"><option value="">Todos os projetos</option>${projs.map(p=>`<option value="${esc(p.id)}" ${p.id===listP?'selected':''}>${esc(p.name)}</option>`).join('')}</select><button class="btn pri" id="dK">Exportar lista</button></div>
+    <div class="row"><button class="btn dan" id="dX">Excluir itens da lista</button></div>
     <ul class="list" id="dL"></ul>`);
   const render=()=>{const l=filt();$('#dL').innerHTML=l.length?l.map(it=>{const st=geomStats(it.geom);const info=it.geom.type==='Point'?fmtC(it.geom.coordinates[1],it.geom.coordinates[0]):st.area?fmtA(st.area):fmtD(st.len);
     return `<li data-id="${esc(it.id)}"><div class="ic" style="background:${esc(it.color||(it.type==='trk'?'#ff5a36':GOLD))}">${{wpt:'P',trk:'T',poly:'A',line:'L'}[it.type]||'•'}</div><div class="tx"><b>${esc(it.name)}</b><small>${esc(info)}${it.group?' · '+esc(it.group):''}</small></div></li>`}).join(''):'<li><div class="tx"><small>Nada por aqui ainda. Use “+ Ponto”, grave uma trilha, meça uma área ou importe um arquivo.</small></div></li>';return l};
@@ -599,6 +615,7 @@ function listSheet(){
   $('#dT').onclick=e=>{const b=e.target.closest('button');if(!b)return;listTab=b.dataset.k;$('#dT').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));cur=render()};
   $('#dL').onclick=e=>{const li=e.target.closest('li[data-id]');if(!li)return;const it=items.get(li.dataset.id);focusItem(it);openItem(it.id)};
   $('#dK').onclick=()=>exportSheet(cur,listP?projName(listP):'Alpingold');
+  $('#dX').onclick=async()=>{if(!cur.length){toast('A lista está vazia');return}if(!(await confirmDlg('Excluir itens',`Excluir os ${cur.length} itens mostrados na lista (filtro e busca atuais)? Não pode ser desfeito.`,'Excluir')))return;for(const it of cur)await delItem(it.id);toast(`${cur.length} itens excluídos`);cur=render()};
   $('#dP').onchange=e=>{listP=e.target.value;cur=render()};
 }
 
@@ -633,7 +650,7 @@ function settingsSheet(){
     <label>Formato de coordenadas</label><select id="cF">${Object.entries(FMTN).map(([k,v])=>`<option value="${k}" ${k===S.fmt?'selected':''}>${v}</option>`).join('')}</select>
     <div class="row"><button class="btn ${S.wake?'pri':''}" id="cW">Manter tela ligada com GPS: ${S.wake?'sim':'não'}</button></div>
     <h3 style="margin:14px 0 4px">Sobre</h3>
-    <p class="note">Alpingold v1.2 · GPS com média de leituras, mapas offline, projetos, pontos, trilhas com perfil de elevação, medição e edição de vértices, relatório e memorial descritivo de área, importação e exportação KML/KMZ/GPX/Shapefile/GeoJSON/CSV, backup criptografado. Distâncias, azimutes e áreas calculados no elipsoide WGS84 (compatível com SIRGAS 2000).</p>
+    <p class="note">Alpingold v1.3 · GPS com média de leituras, mapas offline, projetos, pontos, trilhas com perfil de elevação, medição e edição de vértices, relatório e memorial descritivo de área, importação e exportação KML/KMZ/GPX/Shapefile/GeoJSON/CSV, backup criptografado. Distâncias, azimutes e áreas calculados no elipsoide WGS84 (compatível com SIRGAS 2000).</p>
     <p class="note">Precisão: o GPS do celular costuma dar de 3 a 10 m. Para georreferenciamento com valor legal (SIGEF/INCRA) use receptor GNSS RTK/PPK — o Alpingold serve para apoio de campo, reconhecimento e levantamentos expeditos.</p>
     <p class="note">Mapas: Esri World Imagery, OpenTopoMap e OpenStreetMap, conforme os termos de uso de cada um.</p>`);
   $('#cF').onchange=e=>{S.fmt=e.target.value;saveS();updRead()};
