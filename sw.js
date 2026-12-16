@@ -1,5 +1,5 @@
 // Alpingold service worker: app offline + cache de mapas
-const SHELL = 'ag-shell-v4';
+const SHELL = 'ag-shell-v5';
 const TILES = 'ag-tiles';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'leaflet.js', 'leaflet.css', 'jszip.min.js', 'togeojson.js', 'shp.min.js', 'shpwrite.js',
@@ -7,7 +7,7 @@ const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.pn
 const TILE_HOSTS = ['server.arcgisonline.com', 'a.tile.opentopomap.org', 'tile.openstreetmap.org'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {

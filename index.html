@@ -800,7 +800,7 @@ map.on('contextmenu',e=>{if(!meas.on)newPoint(e.latlng)});
   if(pinSet())lockNow();
   try{await DB.open();(await DB.all()).forEach(it=>{items.set(it.id,it);drawItem(it)})}catch(e){toast('Armazenamento local indisponível neste modo do navegador',5000)}
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
-  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker' in navigator&&location.protocol==='https:'){const had=!!navigator.serviceWorker.controller;let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!rl&&!rec.on&&!ed.on&&!meas.on){rl=true;toast('Alpingold atualizado');setTimeout(()=>location.reload(),900)}});navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{})}
   updRead();
 })();
 }
