@@ -1,0 +1,36 @@
+ALPINGOLD v1.1 — COMO COLOCAR NO SEU IPHONE
+============================================
+
+O Alpingold é um app web instalável (PWA). Ele precisa ficar hospedado
+em um endereço https uma única vez; depois de instalado e aberto com
+internet, funciona sem sinal.
+
+1) HOSPEDAR DE GRAÇA (GitHub Pages) — uma vez só, pelo computador
+   a. Crie uma conta em github.com (grátis).
+   b. Clique em "New repository", nome: alpingold, marque "Public", crie.
+   c. Na página do repositório: "uploading an existing file".
+      Arraste TODO o conteúdo desta pasta (index.html, sw.js,
+      manifest.json, os ícones .png e a pasta lib). Clique em "Commit".
+   d. Vá em Settings > Pages > Source: "Deploy from a branch",
+      Branch: main, pasta / (root). Salve.
+   e. Em 1–2 minutos o endereço aparece, algo como:
+      https://SEU-USUARIO.github.io/alpingold/
+
+2) INSTALAR NO IPHONE
+   a. Abra o endereço no SAFARI (não no Chrome).
+   b. Toque em Compartilhar (quadrado com seta) > "Adicionar à Tela de Início".
+   c. Abra pelo ícone Alpingold e permita a localização.
+
+3) ANTES DE IR A CAMPO
+   - Menu > Mapas offline: enquadre a área e baixe (satélite ou topográfico).
+   - Teste com o modo avião ligado, ainda em casa.
+
+LIMITES DESTA VERSÃO (importante)
+   - Gravação de trilha: o iPhone pausa apps web com a tela bloqueada.
+     Mantenha o Alpingold aberto e a tela ligada (o app tenta manter a
+     tela acesa sozinho). Gravação com tela bloqueada exige app nativo.
+   - Precisão: GPS do celular, ~3 a 10 m. Não substitui receptor GNSS
+     RTK/PPK para georreferenciamento com valor legal (SIGEF/INCRA).
+   - Os dados ficam só no aparelho: faça backup (Menu > Backup e segurança).
+   - Para atualizar o app: substitua os arquivos no GitHub; o iPhone
+     pega a nova versão ao abrir o app com internet.
